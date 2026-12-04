@@ -1,0 +1,62 @@
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    env_file: .env                 # MYSQL_* vars are read by the mysql image itself
+    volumes:
+      - db_data:/var/lib/mysql     # named volume: data survives `docker compose down`
+    networks: [backend]
+    healthcheck:
+      # 127.0.0.1 forces TCP: "localhost" uses the unix socket and passes too early,
+      # while MySQL's temporary init server (no networking) is still running.
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  phpmyadmin:
+    image: phpmyadmin:5
+    environment:
+      PMA_HOST: db                 # service name = hostname
+    ports:
+      - "8081:80"                  # host:container
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [backend]
+
+  backend:
+    build: ./backend               # compose builds the Dockerfile in ./backend
+    restart: on-failure
+    image: ${DOCKERHUB_USER:-local}/devops-m4-backend:latest
+    environment:
+      # ${...} is filled in by compose from .env when you run `up`
+      DATABASE_URL: mysql+pymysql://${MYSQL_USER}:${MYSQL_PASSWORD}@db:3306/${MYSQL_DATABASE}
+    ports:
+      - "8000:8000"                # exposed only for Swagger at /docs
+    depends_on:
+      db:
+        condition: service_healthy # wait until MySQL actually accepts connections
+    networks: [backend, frontend]  # sits on both networks
+    healthcheck:                   # slim image has no curl, so use python
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  frontend:
+    build: ./frontend
+    image: ${DOCKERHUB_USER:-local}/devops-m4-frontend:latest
+    ports:
+      - "8080:80"
+    depends_on:
+      backend:
+        condition: service_healthy # plain depends_on only waits for "started", not "ready"
+    networks: [frontend]           # cannot reach db: different network
+
+networks:
+  frontend:                        # user-defined bridge networks (driver: bridge is the default)
+  backend:
+
+volumes:
+  db_data:
