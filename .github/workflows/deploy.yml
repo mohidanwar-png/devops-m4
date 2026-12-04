@@ -1,0 +1,73 @@
+name: CD - Deploy to staging
+
+on:
+  workflow_dispatch:               # manual: Actions tab -> "CD - Deploy to staging" -> Run workflow
+    inputs:
+      tag:
+        description: "Image tag to deploy: a commit SHA pushed by CI, or latest. Re-run with an older SHA to roll back."
+        required: true
+        default: latest
+
+concurrency:                       # never run two deploys to the same environment at once
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:                   # GitHub Environment: holds staging-only secrets/vars, can require approval
+      name: staging
+      url: http://${{ vars.STAGING_HOST }}
+    env:
+      TAG: ${{ inputs.tag }}       # passed via env, never pasted into scripts (prevents script injection)
+      HOST: ${{ vars.STAGING_HOST }}
+      TARGET: ${{ vars.STAGING_USER }}@${{ vars.STAGING_HOST }}
+      APP_DIR: devops-m4
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate inputs
+        run: |
+          [[ "$TAG" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::Invalid tag '$TAG'"; exit 1; }
+          [ -n "$HOST" ] || { echo "::error::Set STAGING_HOST / STAGING_USER on the staging environment"; exit 1; }
+
+      - name: Set up SSH key
+        env:
+          SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          echo "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
+
+      - name: Upload compose file and .env
+        env:
+          MYSQL_ROOT_PASSWORD: ${{ secrets.STAGING_MYSQL_ROOT_PASSWORD }}
+          MYSQL_PASSWORD: ${{ secrets.STAGING_MYSQL_PASSWORD }}
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+        run: |
+          ssh "$TARGET" "mkdir -p $APP_DIR"
+          scp deploy/docker-compose.yml "$TARGET:$APP_DIR/docker-compose.yml"
+          # .env is generated from GitHub secrets on every deploy; umask 077 = only the owner can read it
+          printf '%s\n' \
+            "MYSQL_ROOT_PASSWORD=$MYSQL_ROOT_PASSWORD" \
+            "MYSQL_DATABASE=appdb" \
+            "MYSQL_USER=app" \
+            "MYSQL_PASSWORD=$MYSQL_PASSWORD" \
+            "DOCKERHUB_USERNAME=$DOCKERHUB_USERNAME" \
+            "TAG=$TAG" \
+            | ssh "$TARGET" "umask 077 && cat > $APP_DIR/.env"
+
+      - name: Pull images and restart
+        run: ssh "$TARGET" "cd $APP_DIR && docker compose pull && docker compose up -d --remove-orphans && docker image prune -f"
+
+      - name: Smoke test
+        run: curl -fsS --retry 12 --retry-delay 5 --retry-all-errors "http://$HOST/api/health"
+
+      - name: Notify Slack
+        if: always() && env.SLACK_WEBHOOK_URL != ''
+        run: |
+          curl -sf -X POST -H 'Content-type: application/json' \
+            --data "{\"text\":\"Staging deploy of ${TAG} ${{ job.status }} - http://${HOST}\"}" \
+            "$SLACK_WEBHOOK_URL"

@@ -1,0 +1,47 @@
+# Staging compose: runs the PRE-BUILT images CI pushed to Docker Hub (no `build:`).
+# The CD workflow (.github/workflows/deploy.yml) copies this file + a generated .env to the server.
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - db_data:/var/lib/mysql
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  backend:
+    image: ${DOCKERHUB_USERNAME}/devops-m4-backend:${TAG:-latest}   # TAG = commit SHA chosen at deploy time
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: mysql+pymysql://${MYSQL_USER}:${MYSQL_PASSWORD}@db:3306/${MYSQL_DATABASE}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [backend, frontend]  # no `ports:` - only reachable through nginx
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  frontend:
+    image: ${DOCKERHUB_USERNAME}/devops-m4-frontend:${TAG:-latest}
+    restart: unless-stopped
+    ports:
+      - "80:80"                    # the only public port on the server
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks: [frontend]
+
+networks:
+  frontend:
+  backend:
+
+volumes:
+  db_data:
