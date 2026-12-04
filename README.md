@@ -46,4 +46,5 @@ cd backend && pip install -r requirements-dev.txt && ruff check . && python -m p
 | push → develop/main | ✓ | ✓ | ✓ | ✓ | ✓ |
 | workflow_dispatch | ✓ | ✓ | ✓ | ✓ | ✓ |
 
-Repo secrets needed: `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`, `SLACK_WEBHOOK_URL`.
+Repo **secrets**: `CI_MYSQL_USER`, `CI_MYSQL_PASSWORD`, `CI_MYSQL_ROOT_PASSWORD`, `DOCKERHUB_TOKEN`, `SLACK_WEBHOOK_URL`.
+Repo **variable**: `DOCKERHUB_USERNAME`. Until it (or the Slack secret) is set, that step is skipped, not failed.

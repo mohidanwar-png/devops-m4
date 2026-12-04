@@ -46,17 +46,19 @@ jobs:
     services:
       mysql:                       # service container: a real MySQL just for this job
         image: mysql:8.4
-        env:
-          MYSQL_ROOT_PASSWORD: root
+        env:                       # credentials come from repo secrets (masked as *** in logs)
+          MYSQL_ROOT_PASSWORD: ${{ secrets.CI_MYSQL_ROOT_PASSWORD }}
           MYSQL_DATABASE: appdb
-          MYSQL_USER: app
-          MYSQL_PASSWORD: app
+          MYSQL_USER: ${{ secrets.CI_MYSQL_USER }}
+          MYSQL_PASSWORD: ${{ secrets.CI_MYSQL_PASSWORD }}
         ports: ["3306:3306"]
+        # mysqladmin ping exits 0 once the server answers (even "access denied"), so no password needed;
+        # 127.0.0.1 = TCP, which stays down during MySQL's init phase
         options: >-
-          --health-cmd="mysqladmin ping -h localhost -uroot -proot"
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
           --health-interval=5s --health-timeout=5s --health-retries=20
     env:
-      DATABASE_URL: mysql+pymysql://app:app@127.0.0.1:3306/appdb
+      DATABASE_URL: mysql+pymysql://${{ secrets.CI_MYSQL_USER }}:${{ secrets.CI_MYSQL_PASSWORD }}@127.0.0.1:3306/appdb
     defaults:
       run:
         working-directory: backend
@@ -75,7 +77,9 @@ jobs:
 
   build-push:
     needs: test
-    if: github.event_name != 'pull_request'   # never push images from a PR
+    # never push images from a PR; skip (not fail) until the Docker Hub variable is configured.
+    # Username = repo VARIABLE (not sensitive), token = repo SECRET. Secrets can't be used in `if:`.
+    if: github.event_name != 'pull_request' && vars.DOCKERHUB_USERNAME != ''
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -84,24 +88,26 @@ jobs:
       - uses: actions/checkout@v4
       - uses: docker/login-action@v3
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - uses: docker/build-push-action@v6
         with:
           context: ./${{ matrix.service }}
           push: true
           tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/devops-m4-${{ matrix.service }}:latest
-            ${{ secrets.DOCKERHUB_USERNAME }}/devops-m4-${{ matrix.service }}:${{ github.sha }}
+            ${{ vars.DOCKERHUB_USERNAME }}/devops-m4-${{ matrix.service }}:latest
+            ${{ vars.DOCKERHUB_USERNAME }}/devops-m4-${{ matrix.service }}:${{ github.sha }}
 
   notify:
     needs: [lint, lint-frontend, test, build-push]
     if: always()                   # run even when an earlier job failed or was skipped
     runs-on: ubuntu-latest
+    env:
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
     steps:
       - name: Post result to Slack (Incoming Webhook)
+        if: env.SLACK_WEBHOOK_URL != ''   # skip until the secret is added
         env:
-          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           STATUS: ${{ contains(needs.*.result, 'failure') && 'FAILED' || 'passed' }}
         run: |
           curl -sf -X POST -H 'Content-type: application/json' \
