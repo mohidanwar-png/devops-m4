@@ -38,12 +38,30 @@ cd frontend && npm ci && npm run dev          # Vite proxies /api to localhost:8
 cd backend && pip install -r requirements-dev.txt && ruff check . && python -m pytest
 ```
 
-## CI/CD (`.github/workflows/ci.yml`)
+## CI/CD (`.github/workflows/ci-cd.yml`)
 
-| Trigger | lint (ruff + hadolint) | lint-frontend (eslint + build) | test (MySQL service + migrations + pytest) | build-push to Docker Hub | Slack notify |
-| --- | --- | --- | --- | --- | --- |
-| pull_request → develop | ✓ | ✓ | ✓ | – | ✓ |
-| push → develop/main | ✓ | ✓ | ✓ | ✓ | ✓ |
-| workflow_dispatch | ✓ | ✓ | ✓ | ✓ | ✓ |
+```
+lint ─────────┐
+              ├─► test ─► build ─► deploy (main only) ─► notify (Slack, always)
+lint-frontend ┘
+```
 
-Repo secrets needed: `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`, `SLACK_WEBHOOK_URL`.
+| Trigger | lint + test + build | deploy to staging |
+| --- | --- | --- |
+| pull_request → main/develop | ✓ (required to merge) | – |
+| push → develop (PR merged) | ✓ | – |
+| push → main (PR merged) | ✓ | ✓ if all CI jobs pass |
+| workflow_dispatch (Actions tab) | ✓ | ✓ only when run from `main` |
+
+`main` and `develop` are protected: no direct pushes, changes go through PRs, and the checks must be green.
+
+Deploy = SSH to the server → `git reset --hard <tested commit>` → write `.env` from secrets → `docker compose up -d --build` → health check.
+
+| Where | Name | Kind |
+| --- | --- | --- |
+| Repo | `CI_MYSQL_USER`, `CI_MYSQL_PASSWORD`, `CI_MYSQL_ROOT_PASSWORD` | secrets (CI test DB) |
+| Repo | `SLACK_WEBHOOK_URL` | secret (Slack step skipped until set) |
+| Repo | `DEPLOY_HOST`, `DEPLOY_USER` | variables (deploy skipped until set) |
+| Environment `staging` | `DEPLOY_SSH_KEY`, `DEPLOY_MYSQL_ROOT_PASSWORD`, `DEPLOY_MYSQL_PASSWORD` | secrets |
+
+Server prerequisites: Linux, Docker + compose plugin, git, SSH user in the `docker` group, ports 22, 8080 open.
