@@ -1,5 +1,5 @@
 # ---- Stage 1: build the React app with Node ----
-FROM node:22-alpine AS build
+FROM node:24-alpine AS build
 WORKDIR /app
 # Copy manifests first: `npm ci` re-runs only when dependencies change.
 COPY package.json package-lock.json ./
