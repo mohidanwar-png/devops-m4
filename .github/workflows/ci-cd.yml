@@ -89,48 +89,43 @@ jobs:
 
   deploy:
     needs: build                   # deploy ONLY if lint, test and build all passed
-    # only from main, only after a merge (push) or a manual run, only once the server is configured
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DEPLOY_HOST != ''
-    runs-on: ubuntu-latest
+    # only from main, only after a merge (push) or a manual run, only when the runner is switched on
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: [self-hosted, windows]  # your own Windows machine running the GitHub runner (see README)
     environment:
       name: staging                # its "deployment branches" rule allows main only
-      url: http://${{ vars.DEPLOY_HOST }}:8080
-    env:
-      TARGET: ${{ vars.DEPLOY_USER }}@${{ vars.DEPLOY_HOST }}
-      REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
+      url: http://localhost:9080
+    defaults:
+      run:
+        shell: powershell          # the runner is on Windows
     steps:
-      - name: Set up SSH key
-        env:
-          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-        run: |
-          install -m 700 -d ~/.ssh
-          echo "$SSH_KEY" > ~/.ssh/id_ed25519
-          chmod 600 ~/.ssh/id_ed25519
-          ssh-keyscan -H "${{ vars.DEPLOY_HOST }}" >> ~/.ssh/known_hosts
+      - uses: actions/checkout@v7  # checks out exactly the commit CI tested (github.sha)
 
-      - name: Write .env on the server from GitHub secrets
+      - name: Write .env from GitHub secrets
         env:
           MYSQL_ROOT_PASSWORD: ${{ secrets.DEPLOY_MYSQL_ROOT_PASSWORD }}
           MYSQL_PASSWORD: ${{ secrets.DEPLOY_MYSQL_PASSWORD }}
         run: |
-          ssh "$TARGET" "[ -d devops-m4 ] || git clone $REPO_URL devops-m4"
-          printf '%s\n' \
-            "MYSQL_ROOT_PASSWORD=$MYSQL_ROOT_PASSWORD" \
-            "MYSQL_DATABASE=appdb" \
-            "MYSQL_USER=app" \
-            "MYSQL_PASSWORD=$MYSQL_PASSWORD" \
-            | ssh "$TARGET" "umask 077 && cat > devops-m4/.env"
+          @(
+            "MYSQL_ROOT_PASSWORD=$env:MYSQL_ROOT_PASSWORD"
+            "MYSQL_DATABASE=appdb"
+            "MYSQL_USER=app"
+            "MYSQL_PASSWORD=$env:MYSQL_PASSWORD"
+            "FRONTEND_PORT=9080"
+            "BACKEND_PORT=9000"
+            "PMA_PORT=9081"
+          ) | Set-Content -Encoding ascii .env
 
-      - name: Deploy the tested commit
+      # -p gives staging its own project name (own containers, network, volume), so it never touches
+      # the dev stack you run from your project folder on the same machine.
+      - name: Deploy
         run: |
-          ssh "$TARGET" "cd devops-m4 \
-            && git fetch origin main \
-            && git reset --hard ${{ github.sha }} \
-            && docker compose up -d --build --remove-orphans \
-            && docker image prune -f"
+          docker compose -p devops-m4-staging up -d --build --remove-orphans
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          docker image prune -f
 
       - name: Smoke test
-        run: curl -fsS --retry 12 --retry-delay 5 --retry-all-errors "http://${{ vars.DEPLOY_HOST }}:8080/api/health"
+        run: curl.exe -fsS --retry 12 --retry-delay 5 --retry-all-errors http://localhost:9080/api/health
 
   notify:
     needs: [lint, lint-frontend, test, build, deploy]
