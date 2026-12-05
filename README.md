@@ -57,7 +57,7 @@ lint-frontend ┘
 
 Deploy runs on a **self-hosted runner** (a Windows machine with Docker Desktop):
 checkout the tested commit → write `.env` from secrets → `docker compose -p devops-m4-staging up -d --build` → health check.
-Staging runs next to the dev stack on its own ports: app http://localhost:9080, Swagger :9000, phpMyAdmin :9081.
+Staging runs next to the dev stack on its own ports (set by the staging variables below): app http://localhost:9080 (Swagger at `/docs`), phpMyAdmin :9081.
 
 | Where | Name | Kind |
 | --- | --- | --- |
@@ -65,6 +65,11 @@ Staging runs next to the dev stack on its own ports: app http://localhost:9080, 
 | Repo | `SLACK_WEBHOOK_URL` | secret (Slack step skipped until set) |
 | Repo | `DEPLOY_ENABLED` = `true` | variable (deploy skipped until set) |
 | Environment `staging` | `DEPLOY_MYSQL_ROOT_PASSWORD`, `DEPLOY_MYSQL_PASSWORD` | secrets |
+| Environment `staging` | `FRONTEND_PORT`=9080, `BACKEND_PORT`=9000, `PMA_PORT`=9081 | variables |
+
+Changing a secret or variable takes effect on the **next deploy** (merge to main, or Actions → CI/CD → Run workflow on `main`).
+MySQL reads its passwords only when its volume is first created: to change them, run
+`docker compose -p devops-m4-staging down -v` (wipes staging data) and then redeploy.
 
 ### Self-hosted runner
 
