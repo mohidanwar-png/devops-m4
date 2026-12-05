@@ -19,7 +19,7 @@ services:
     environment:
       PMA_HOST: db                 # service name = hostname
     ports:
-      - "8081:80"                  # host:container
+      - "${PMA_PORT:-8081}:80"     # host:container (staging overrides the host port via .env)
     depends_on:
       db:
         condition: service_healthy
@@ -32,7 +32,7 @@ services:
       # ${...} is filled in by compose from .env when you run `up`
       DATABASE_URL: mysql+pymysql://${MYSQL_USER}:${MYSQL_PASSWORD}@db:3306/${MYSQL_DATABASE}
     ports:
-      - "8000:8000"                # exposed only for Swagger at /docs
+      - "${BACKEND_PORT:-8000}:8000" # exposed only for Swagger at /docs
     depends_on:
       db:
         condition: service_healthy # wait until MySQL actually accepts connections
@@ -46,7 +46,7 @@ services:
   frontend:
     build: ./frontend
     ports:
-      - "8080:80"
+      - "${FRONTEND_PORT:-8080}:80"
     depends_on:
       backend:
         condition: service_healthy # plain depends_on only waits for "started", not "ready"

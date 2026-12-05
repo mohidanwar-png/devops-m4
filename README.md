@@ -55,13 +55,23 @@ lint-frontend ┘
 
 `main` and `develop` are protected: no direct pushes, changes go through PRs, and the checks must be green.
 
-Deploy = SSH to the server → `git reset --hard <tested commit>` → write `.env` from secrets → `docker compose up -d --build` → health check.
+Deploy runs on a **self-hosted runner** (a Windows machine with Docker Desktop):
+checkout the tested commit → write `.env` from secrets → `docker compose -p devops-m4-staging up -d --build` → health check.
+Staging runs next to the dev stack on its own ports: app http://localhost:9080, Swagger :9000, phpMyAdmin :9081.
 
 | Where | Name | Kind |
 | --- | --- | --- |
 | Repo | `CI_MYSQL_USER`, `CI_MYSQL_PASSWORD`, `CI_MYSQL_ROOT_PASSWORD` | secrets (CI test DB) |
 | Repo | `SLACK_WEBHOOK_URL` | secret (Slack step skipped until set) |
-| Repo | `DEPLOY_HOST`, `DEPLOY_USER` | variables (deploy skipped until set) |
-| Environment `staging` | `DEPLOY_SSH_KEY`, `DEPLOY_MYSQL_ROOT_PASSWORD`, `DEPLOY_MYSQL_PASSWORD` | secrets |
+| Repo | `DEPLOY_ENABLED` = `true` | variable (deploy skipped until set) |
+| Environment `staging` | `DEPLOY_MYSQL_ROOT_PASSWORD`, `DEPLOY_MYSQL_PASSWORD` | secrets |
 
-Server prerequisites: Linux, Docker + compose plugin, git, SSH user in the `docker` group, ports 22, 8080 open.
+### Self-hosted runner
+
+Installed in `%USERPROFILE%\actions-runner`. Start it before deploying (Docker Desktop must be running too):
+
+```powershell
+cd $HOME\actions-runner; .\run.cmd      # leave this window open; Ctrl+C stops it
+```
+
+If the runner is offline, the deploy job waits in the queue until it comes back.
