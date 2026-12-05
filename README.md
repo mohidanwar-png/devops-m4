@@ -31,12 +31,25 @@ docker compose down             # stop + remove containers/networks (data kept)
 docker compose down -v          # ...and delete the db volume
 ```
 
-## Dev without Docker
+## Dev without Docker (fastest for coding: hot reload, no rebuilds)
 
-```bash
-cd frontend && npm ci && npm run dev          # Vite proxies /api to localhost:8000
-cd backend && pip install -r requirements-dev.txt && ruff check . && python -m pytest
+Stop the Docker dev stack first (`docker compose down`) so ports 8000 is free. Uses SQLite, so no MySQL needed.
+
+```powershell
+# terminal 1 - backend on http://localhost:8000
+cd backend
+pip install -r requirements-dev.txt
+$env:DATABASE_URL = "sqlite:///dev.db"
+alembic upgrade head
+uvicorn app.main:app --reload
+
+# terminal 2 - frontend on http://localhost:5173 (Vite proxies /api and /docs to :8000)
+cd frontend
+npm ci
+npm run dev
 ```
+
+Before pushing: `ruff check .` + `python -m pytest` (backend) and `npm run lint` (frontend) - the same checks CI runs.
 
 ## CI/CD (`.github/workflows/ci-cd.yml`)
 
