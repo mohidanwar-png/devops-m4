@@ -94,14 +94,29 @@ jobs:
     runs-on: [self-hosted, windows]  # your own Windows machine running the GitHub runner (see README)
     environment:
       name: staging                # its "deployment branches" rule allows main only
-      url: http://localhost:9080
+      url: http://localhost:${{ vars.FRONTEND_PORT }}
     defaults:
       run:
         shell: powershell          # the runner is on Windows
+    env:                           # staging environment VARIABLES (not secret): edit them in the GitHub UI
+      FRONTEND_PORT: ${{ vars.FRONTEND_PORT }}
+      BACKEND_PORT: ${{ vars.BACKEND_PORT }}
+      PMA_PORT: ${{ vars.PMA_PORT }}
     steps:
       - uses: actions/checkout@v7  # checks out exactly the commit CI tested (github.sha)
 
-      - name: Write .env from GitHub secrets
+      - name: Show deploy settings (no secrets)
+        run: |
+          "Commit:        ${{ github.sha }}"
+          "Branch:        ${{ github.ref_name }}"
+          "Frontend port: $env:FRONTEND_PORT"
+          "Backend port:  $env:BACKEND_PORT"
+          "phpMyAdmin:    $env:PMA_PORT"
+          if (-not ($env:FRONTEND_PORT -and $env:BACKEND_PORT -and $env:PMA_PORT)) {
+            "::error::Set FRONTEND_PORT, BACKEND_PORT and PMA_PORT variables on the staging environment"; exit 1
+          }
+
+      - name: Write .env from GitHub secrets and variables
         env:
           MYSQL_ROOT_PASSWORD: ${{ secrets.DEPLOY_MYSQL_ROOT_PASSWORD }}
           MYSQL_PASSWORD: ${{ secrets.DEPLOY_MYSQL_PASSWORD }}
@@ -111,9 +126,9 @@ jobs:
             "MYSQL_DATABASE=appdb"
             "MYSQL_USER=app"
             "MYSQL_PASSWORD=$env:MYSQL_PASSWORD"
-            "FRONTEND_PORT=9080"
-            "BACKEND_PORT=9000"
-            "PMA_PORT=9081"
+            "FRONTEND_PORT=$env:FRONTEND_PORT"
+            "BACKEND_PORT=$env:BACKEND_PORT"
+            "PMA_PORT=$env:PMA_PORT"
           ) | Set-Content -Encoding ascii .env
 
       # -p gives staging its own project name (own containers, network, volume), so it never touches
@@ -125,7 +140,7 @@ jobs:
           docker image prune -f
 
       - name: Smoke test
-        run: curl.exe -fsS --retry 12 --retry-delay 5 --retry-all-errors http://localhost:9080/api/health
+        run: curl.exe -fsS --retry 12 --retry-delay 5 --retry-all-errors "http://localhost:$env:FRONTEND_PORT/api/health"
 
   notify:
     needs: [lint, lint-frontend, test, build, deploy]

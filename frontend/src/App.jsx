@@ -5,8 +5,6 @@ import './index.css'
 const api = (path, opts = {}) =>
   fetch('/api' + path, { headers: { 'Content-Type': 'application/json' }, ...opts })
 
-// Swagger and phpMyAdmin are published on their own host ports (see docker-compose.yml).
-const host = window.location.hostname
 const FILTERS = { All: () => true, Active: (it) => !it.done, Done: (it) => it.done }
 
 export default function App() {
@@ -41,8 +39,7 @@ export default function App() {
           <div className="brand">Task<span>Board</span></div>
           <div className="nav-links">
             <a href="/">Tasks</a>
-            <a href={`http://${host}:8000/docs`} target="_blank" rel="noreferrer">API Docs</a>
-            <a href={`http://${host}:8081`} target="_blank" rel="noreferrer">phpMyAdmin</a>
+            <a href="/docs" target="_blank" rel="noreferrer">API Docs</a>
           </div>
           <div className="status" title="GET /api/health">
             <span className={`dot ${apiUp ? 'up' : ''}`} /> API {apiUp ? 'online' : 'offline'}
