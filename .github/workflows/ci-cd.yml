@@ -2,12 +2,12 @@ name: CI/CD
 
 on:
   pull_request:
-    branches: [main, develop]      # CI only: checks a PR before it can be merged
+    branches: [main, develop]
   push:
-    branches: [main, develop]      # after a merge: CI again, and main also deploys
-  workflow_dispatch:               # manual run; pick the branch in GitHub's "Use workflow from" dropdown
+    branches: [main, develop]
+  workflow_dispatch:
 
-concurrency:                       # a newer run on the same branch cancels the older one
+concurrency:
   group: ci-cd-${{ github.ref }}
   cancel-in-progress: true
 
@@ -88,22 +88,21 @@ jobs:
           docker compose build
 
   deploy:
-    needs: build                   # deploy ONLY if lint, test and build all passed
-    # only from main, only after a merge (push) or a manual run, only when the runner is switched on
+    needs: build
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DEPLOY_ENABLED == 'true'
-    runs-on: [self-hosted, windows]  # your own Windows machine running the GitHub runner (see README)
+    runs-on: [self-hosted, windows]
     environment:
-      name: staging                # its "deployment branches" rule allows main only
+      name: staging
       url: http://localhost:${{ vars.FRONTEND_PORT }}
     defaults:
       run:
-        shell: powershell          # the runner is on Windows
-    env:                           # staging environment VARIABLES (not secret): edit them in the GitHub UI
+        shell: powershell
+    env:
       FRONTEND_PORT: ${{ vars.FRONTEND_PORT }}
       BACKEND_PORT: ${{ vars.BACKEND_PORT }}
       PMA_PORT: ${{ vars.PMA_PORT }}
     steps:
-      - uses: actions/checkout@v7  # checks out exactly the commit CI tested (github.sha)
+      - uses: actions/checkout@v7
 
       - name: Show deploy settings (no secrets)
         run: |
@@ -131,8 +130,6 @@ jobs:
             "PMA_PORT=$env:PMA_PORT"
           ) | Set-Content -Encoding ascii .env
 
-      # -p gives staging its own project name (own containers, network, volume), so it never touches
-      # the dev stack you run from your project folder on the same machine.
       - name: Deploy
         run: |
           docker compose -p devops-m4-staging up -d --build --remove-orphans
@@ -152,9 +149,37 @@ jobs:
       - name: Post result to Slack
         if: env.SLACK_WEBHOOK_URL != ''
         env:
-          STATUS: ${{ contains(needs.*.result, 'failure') && 'FAILED' || 'passed' }}
-          DEPLOYED: ${{ needs.deploy.result == 'success' && ' and deployed to staging' || '' }}
+          FAILED: ${{ contains(needs.*.result, 'failure') }}
+          DEPLOYED: ${{ needs.deploy.result == 'success' }}
+          R_LINT: ${{ needs.lint.result }}
+          R_FE: ${{ needs.lint-frontend.result }}
+          R_TEST: ${{ needs.test.result }}
+          R_BUILD: ${{ needs.build.result }}
+          R_DEPLOY: ${{ needs.deploy.result }}
+          MSG: ${{ github.event.head_commit.message || github.event.pull_request.title || 'Manual run' }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          ACTOR: ${{ github.actor }}
+          EVENT: ${{ github.event_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
         run: |
-          curl -sf -X POST -H 'Content-type: application/json' \
-            --data "{\"text\":\"CI/CD ${STATUS}${DEPLOYED}: ${{ github.repository }} @ ${{ github.ref_name }} by ${{ github.actor }} - ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}\"}" \
-            "$SLACK_WEBHOOK_URL"
+          icon() { case "$1" in success) echo ":white_check_mark:";; failure) echo ":x:";; cancelled) echo ":no_entry_sign:";; *) echo ":fast_forward:";; esac; }
+          if [ "$FAILED" = true ]; then COLOR="#E01E5A"; TITLE=":x: CI/CD failed"
+          elif [ "$DEPLOYED" = true ]; then COLOR="#2EB67D"; TITLE=":rocket: Deployed to staging"
+          else COLOR="#2EB67D"; TITLE=":white_check_mark: CI passed"; fi
+          JOBS="$(icon "$R_LINT") lint    $(icon "$R_FE") lint-frontend    $(icon "$R_TEST") test    $(icon "$R_BUILD") build    $(icon "$R_DEPLOY") deploy"
+
+          jq -n --arg color "$COLOR" --arg title "$TITLE" --arg jobs "$JOBS" \
+                --arg repo "$REPO" --arg branch "$BRANCH" --arg actor "$ACTOR" --arg event "$EVENT" \
+                --arg sha "${GITHUB_SHA::7}" --arg msg "${MSG%%$'\n'*}" --arg run "$RUN_URL" --arg commit "$COMMIT_URL" '
+            {attachments: [{color: $color, blocks: [
+              {type: "header", text: {type: "plain_text", text: $title, emoji: true}},
+              {type: "section", fields: [
+                {type: "mrkdwn", text: "*Repository*\n\($repo)"},
+                {type: "mrkdwn", text: "*Branch*\n`\($branch)`"},
+                {type: "mrkdwn", text: "*Commit*\n<\($commit)|\($sha)> \($msg)"},
+                {type: "mrkdwn", text: "*Triggered by*\n\($actor) (\($event))"}]},
+              {type: "section", text: {type: "mrkdwn", text: $jobs}},
+              {type: "actions", elements: [{type: "button", text: {type: "plain_text", text: "View run"}, url: $run}]}
+            ]}]}' | curl -sf -X POST -H 'Content-type: application/json' --data @- "$SLACK_WEBHOOK_URL"
